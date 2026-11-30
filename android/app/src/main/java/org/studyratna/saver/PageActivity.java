@@ -232,6 +232,10 @@ public class PageActivity extends Activity {
             @Override
             public void onDownloadStart(String u, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
+                // Download button pe click hua — asli URL yahi hai. Pehle dikhao
+                // (andaaza band): rank + mime + URL screen par.
+                bar.setText("⬇ button click → " + mimeType + " · " + (contentLength > 0 ? contentLength + " B" : "?")
+                        + "\n" + u);
                 handlePageDownload(u, mimeType, contentDisposition);
             }
         });
@@ -258,7 +262,7 @@ public class PageActivity extends Activity {
     private void handlePageDownload(String u, String mime, String disposition) {
         if (u == null) return;
         if (u.startsWith("blob:")) {
-            bar.setText("site ka download pakda (blob) — bytes nikaal rahe hain…");
+            bar.setText("site ka download (blob) → bytes nikaal rahe hain…\n" + u);
             jsDownloadBlob(u, mime);
             return;
         }
@@ -280,7 +284,7 @@ public class PageActivity extends Activity {
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES + "/LectureSaver", name);
             DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             if (dm != null) dm.enqueue(r);
-            bar.setText("download shuru: " + name);
+            bar.setText("DownloadManager me daala: " + name + "\n" + u);
         } catch (Exception e) {
             bar.setText("download manager fail: " + e.getMessage());
             openExternal(u);

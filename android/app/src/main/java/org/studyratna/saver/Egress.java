@@ -63,6 +63,63 @@ final class Egress {
         return dash > 0 ? ray.substring(dash + 1) : "";
     }
 
+    /**
+     * Aapka traffic Cloudflare ke kis colo tak jaata hai + kya TLS/Proxy dikh raha
+     * hai. BOM/DEL = India se seedha; AMS = Jio ka route Europe le ja raha hai
+     * (ya carrier-grade proxy). 502 isi colo se aa raha hai.
+     */
+    static String route() {
+        // 1) Cloudflare trace — colo + IP + TLS + proxy headers
+        String trace = get("https://www.cloudflare.com/cdn-cgi/trace");
+        if (trace != null && !trace.isEmpty()) {
+            String colo = "", loc = "", ip = "", tls = "", warp = "", proxy = "";
+            for (String line : trace.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                if ("colo".equals(k)) colo = v;
+                else if ("loc".equals(k)) loc = v;
+                else if ("ip".equals(k)) ip = v;
+                else if ("tls".equals(k)) tls = v;
+                else if ("warp".equals(k)) warp = v;
+                else if ("http".equals(k)) proxy = v;
+            }
+            StringBuilder sb = new StringBuilder();
+            if (!colo.isEmpty()) sb.append("colo=").append(colo);
+            if (!loc.isEmpty()) sb.append(" loc=").append(loc);
+            if (!ip.isEmpty()) sb.append(" ip=").append(ip);
+            if (!tls.isEmpty()) sb.append(" tls=").append(tls);
+            if (!warp.isEmpty() && !"off".equals(warp)) sb.append(" warp=").append(warp);
+            if (!proxy.isEmpty()) sb.append(" http=").append(proxy);
+            return sb.toString();
+        }
+        // 2) fallback: simple reachability of the player page
+        Http.Res h = Http.head("https://player.studyratna.org/", "");
+        return h.status == 0 ? "trace fail · page " + h.error : "trace fail · page HTTP " + h.status;
+    }
+
+    /**
+     * Page-load test: WebView me asli page kholne par Cloudflare challenge aata
+     * hai ya nahi. Challenge aaye = Cloudflare "bot" maan raha hai (502 ki dusri
+     * wajah). Page normal khule = challenge nahi, dikkat sirf playlist path par.
+     */
+    static String pageLoad() {
+        DocFetch.Res r = DocFetch.get("https://player.studyratna.org/", "", null, 20000);
+        if (r == null) return "?"; 
+        String t = r.text == null ? "" : r.text;
+        String flag = "";
+        if (t.contains("just a moment") || t.contains("cf-browser-verification")
+                || t.contains("challenge-platform") || t.contains("cf-chl")) {
+            flag = "CHALLENGE";
+        } else if (r.status == 200) {
+            flag = "page khula";
+        } else if (r.status == 0) {
+            flag = "reach nahi (" + (r.note == null ? "?" : r.note) + ")";
+        }
+        return "HTTP " + r.status + " · " + (flag.isEmpty() ? (t.length() + " B") : flag);
+    }
+
     private static String get(String url) {
         HttpURLConnection c = null;
         try {
