@@ -70,6 +70,22 @@ public final class NetProbe {
         out.add(eg);
         if (sink != null) sink.onRow(eg);
 
+        // 0c) route: Cloudflare ka colo + TLS/proxy (AMS = route Europe le ja raha)
+        Row rt = new Row();
+        rt.what = "route";
+        rt.variant = "colo";
+        rt.preview = Egress.route();
+        out.add(rt);
+        if (sink != null) sink.onRow(rt);
+
+        // 0d) page-load: Cloudflare challenge aa raha hai ya nahi
+        Row pl = new Row();
+        pl.what = "page";
+        pl.variant = "load";
+        pl.preview = Egress.pageLoad();
+        out.add(pl);
+        if (sink != null) sink.onRow(pl);
+
         String videoKey = Origin.videoKey(t.videoUrl);
         String cdn = Origin.cdnUrl(t.videoUrl);
         String jar = Origin.cookieFor(cookie, t.videoUrl, cdn);
