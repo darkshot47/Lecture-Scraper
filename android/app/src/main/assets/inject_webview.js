@@ -227,3 +227,93 @@
   window.__lectureSaver = S;
   send({ type: "ready" });
 })();
+
+/* ==================================================================
+ * Naya: SITE KA DOWNLOAD BUTTON pakadna (window.fetch / XHR hook)
+ *
+ * Kyun: aapne bataya — site ka official download button kisi aur browser
+ * me kaam karta hai, par app ke WebView me error deta hai. Matlab button
+ * jo URL/call karta hai wo VALID hai; sirf WebView ka download handling
+ * tootta hai. Isliye hum us call ko page ke andar hi "sunte" hain:
+ *   - fetch()/XHR ka URL + method + body record
+ *   - response ka status bhi
+ *   - jo bhi "download"-jaisa lage (mp4 / download / attachment / save)
+ *     use parent ko bhej dete hain
+ * ================================================================== */
+(function () {
+  "use strict";
+  if (window.__lsNetHook) return;
+  window.__lsNetHook = { calls: [] };
+
+  function interesting(u) {
+    if (!u) return false;
+    var s = String(u).toLowerCase();
+    return s.indexOf("download") >= 0 || s.indexOf(".mp4") >= 0 ||
+           s.indexOf("attachment") >= 0 || s.indexOf("/save") >= 0 ||
+           s.indexOf("hls") >= 0 || s.indexOf(".m3u8") >= 0 ||
+           s.indexOf(".ts") >= 0 || s.indexOf("stream") >= 0;
+  }
+
+  function record(u, method, body, status, kind) {
+    try {
+      var url = String(u);
+      window.__lsNetHook.calls.push({ u: url, m: method, s: status, k: kind });
+      if (window.__lsNetHook.calls.length > 60) window.__lsNetHook.calls.shift();
+      var send = window.AndroidBridge && window.AndroidBridge.postMessage;
+      if (send && (interesting(url) || (status && status >= 400))) {
+        send(JSON.stringify({
+          type: "net",
+          kind: kind,
+          url: url,
+          method: method,
+          body: body ? String(body).slice(0, 3000) : "",
+          status: status || 0
+        }));
+      }
+    } catch (e) {}
+  }
+
+  // --- fetch hook ---
+  var _fetch = window.fetch;
+  if (_fetch) {
+    window.fetch = function (input, init) {
+      var url = (typeof input === "string") ? input : (input && input.url) || "";
+      var method = (init && init.method) || (input && input.method) || "GET";
+      var body = init && init.body;
+      return _fetch.apply(this, arguments).then(function (r) {
+        try { record(url, method, body, r.status, "fetch"); } catch (e) {}
+        return r;
+      }, function (e) {
+        try { record(url, method, body, 0, "fetch-fail"); } catch (x) {}
+        throw e;
+      });
+    };
+  }
+
+  // --- XHR hook ---
+  var _open = XMLHttpRequest.prototype.open;
+  var _send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    this.__lsU = u; this.__lsM = m;
+    return _open.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function (b) {
+    var self = this;
+    this.addEventListener("loadend", function () {
+      try { record(self.__lsU, self.__lsM, b, self.status, "xhr"); } catch (e) {}
+    });
+    return _send.apply(this, arguments);
+  };
+
+  // --- <a download> / window.open / location change hook ---
+  var _winOpen = window.open;
+  window.open = function (u) {
+    try { record(u, "GET", "", 0, "window.open"); } catch (e) {}
+    return _winOpen.apply(this, arguments);
+  };
+
+  // --- Ab tak ki calls padhne ke liye (probe isse padhta hai) ---
+  window.__lsNetDump = function () {
+    return JSON.stringify(window.__lsNetHook.calls.slice(-60));
+  };
+})();

@@ -595,6 +595,77 @@ public class PageActivity extends Activity {
         recUri = null;
     }
 
+    /** Site ke apne network calls (jo page me chale) — asli URL yahin se. */
+    private final java.util.List<String> netCalls = new java.util.ArrayList<>();
+
+    static final class Shortener {
+        static String of(String u, int st, String kind) {
+            return kind + " " + st + " " + u;
+        }
+    }
+
+    /**
+     * Site ke download URL ko APP me laao — par usi raaste se jisse page chalta hai
+     * (WebView ka cookie jar + page jaisa referer). Yahi aapka idea hai: "official
+     * button se hi apne app me download karle".
+     *
+     * @return true agar ye call kha liya (duplicate download na ho).
+     */
+    private boolean labDownload(final String u, String kind) {
+        final String pageUrl = web == null ? null : web.getUrl();
+        final String jar = CookieManager.getInstance().getCookie(u);
+        ui.post(() -> bar.setText("site ka download URL mila (" + kind + ") — app se laa rahe hain…"));
+        new Thread(() -> {
+            try {
+                // docnav/page-jaisa pehla, phir native
+                Downloader.Resp r = null;
+                if (DocFetch.ready()) {
+                    r = toResp(DocFetch.get(u, jar == null ? "" : jar, pageUrl, 30000));
+                }
+                if (r == null || r.status != 200) {
+                    Http.Res h = Http.get(u, jar == null ? "" : jar, null);
+                    if (h.status == 200) r = toResp(h);
+                }
+                if (r == null || r.status != 200) {
+                    final int st = r == null ? -1 : r.status;
+                    ui.post(() -> bar.setText("site ka download URL app se fail: HTTP " + st
+                            + "\n" + u));
+                    return;
+                }
+                // chahe mp4 ho ya .ts — Gallery/Movies me save
+                java.io.File out = new java.io.File(getCacheDir(),
+                        "lab-download-" + System.currentTimeMillis()
+                                + (u.contains(".mp4") ? ".mp4" : ".ts"));
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(out);
+                fo.write(r.body);
+                fo.close();
+                final long sz = r.body.length;
+                final byte[] data = r.body;
+                final boolean mp4 = mimeForUrl(u).equals("video/mp4");
+                ui.post(() -> {
+                    bar.setText("✓ download aaya (" + (sz / 1048576.0) + " MB) — Gallery me save ho raha");
+                    try {
+                        String name = "LectureSaver-" + System.currentTimeMillis()
+                                + (mp4 ? ".mp4" : ".ts");
+                        GalleryWriter.save(PageActivity.this, data, name,
+                                mp4 ? "video/mp4" : "video/mp2t");
+                        bar.setText("✓ Gallery me save: " + name);
+                    } catch (Throwable t) {
+                        bar.setText("gallery save fail: " + t);
+                    }
+                });
+            } catch (Exception e) {
+                ui.post(() -> bar.setText("site download fail: " + e.getMessage()));
+            }
+        }, "lab-download").start();
+        return true;
+    }
+
+    private static String mimeForUrl(String url) {
+        String u = url == null ? "" : url.toLowerCase();
+        return u.contains(".mp4") || u.contains("mp4") ? "video/mp4" : "video/mp2t";
+    }
+
     private java.io.File mseFile() {
         java.io.File f = new java.io.File(getFilesDir(), "decoded.ts");
         return f;
@@ -608,6 +679,20 @@ public class PageActivity extends Activity {
             try {
                 org.json.JSONObject o = new org.json.JSONObject(json);
                 String type = o.optString("type");
+                if ("net".equals(type)) {
+                    // site ka apna download button / HLS call — yahi URL asli hai
+                    final String u = o.optString("url");
+                    final String kind = o.optString("kind");
+                    final int st = o.optInt("status");
+                    netCalls.add(Shortener.of(u, st, kind));
+                    if (netCalls.size() > 40) netCalls.remove(0);
+                    if (!u.isEmpty() && st >= 400) {
+                        ui.post(() -> bar.setText("site ka call fail (" + st + "): " + u));
+                    }
+                    // download-jaisa call page se hi pakda -> app se laa kar save karo
+                    if (looksLikeDownload(u) && labDownload(u, kind)) return;
+                    return;
+                }
                 if ("mse-chunk".equals(type)) {
                     final String b64 = o.optString("b64");
                     final boolean last = o.optBoolean("last");

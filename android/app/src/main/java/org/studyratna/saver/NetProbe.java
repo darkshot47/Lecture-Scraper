@@ -61,6 +61,15 @@ public final class NetProbe {
         out.add(age);
         if (sink != null) sink.onRow(age);
 
+        // 0b) egress: traffic kis desh se ja raha hai? (cf-ray -AMS = VPN)
+        Row eg = new Row();
+        eg.what = "egress";
+        eg.variant = "vpn?";
+        eg.transport = "-";
+        eg.preview = Egress.describe();
+        out.add(eg);
+        if (sink != null) sink.onRow(eg);
+
         String videoKey = Origin.videoKey(t.videoUrl);
         String cdn = Origin.cdnUrl(t.videoUrl);
         String jar = Origin.cookieFor(cookie, t.videoUrl, cdn);
