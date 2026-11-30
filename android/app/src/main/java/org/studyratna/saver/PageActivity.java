@@ -640,9 +640,19 @@ public class PageActivity extends Activity {
                 fo.write(r.body);
                 fo.close();
                 final long sz = r.body.length;
+                final byte[] data = r.body;
+                final boolean mp4 = mimeForUrl(u).equals("video/mp4");
                 ui.post(() -> {
                     bar.setText("✓ download aaya (" + (sz / 1048576.0) + " MB) — Gallery me save ho raha");
-                    savedTo(r, out, u);
+                    try {
+                        String name = "LectureSaver-" + System.currentTimeMillis()
+                                + (mp4 ? ".mp4" : ".ts");
+                        GalleryWriter.save(PageActivity.this, data, name,
+                                mp4 ? "video/mp4" : "video/mp2t");
+                        bar.setText("✓ Gallery me save: " + name);
+                    } catch (Throwable t) {
+                        bar.setText("gallery save fail: " + t);
+                    }
                 });
             } catch (Exception e) {
                 ui.post(() -> bar.setText("site download fail: " + e.getMessage()));
@@ -651,17 +661,9 @@ public class PageActivity extends Activity {
         return true;
     }
 
-    /** Downloader.Resp -> Gallery save (MIME/extension ke hisaab se). */
-    private void savedTo(Downloader.Resp r, java.io.File file, String url) {
-        try {
-            String mime = url.contains(".mp4") || url.contains("mp4") ? "video/mp4" : "video/mp2t";
-            String name = "LectureSaver-" + System.currentTimeMillis()
-                    + (mime.equals("video/mp4") ? ".mp4" : ".ts");
-            GalleryWriter.save(this, java.nio.file.Files.readAllBytes(file.toPath()), name, mime);
-            bar.setText("✓ Gallery me save: " + name);
-        } catch (Exception e) {
-            bar.setText("gallery save fail: " + e.getMessage());
-        }
+    private static String mimeForUrl(String url) {
+        String u = url == null ? "" : url.toLowerCase();
+        return u.contains(".mp4") || u.contains("mp4") ? "video/mp4" : "video/mp2t";
     }
 
     private java.io.File mseFile() {
