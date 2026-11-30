@@ -44,6 +44,72 @@ public final class Token {
         this.initData = initData;
     }
 
+    /**
+     * Token/cookie kitni purani hai — 502 ka sabse aam kaaran.
+     *
+     * CloudFront signed cookie ka aakhir me `Expires=` epoch hota hai, aur
+     * `initData` me Telegram-style `auth_date=<epoch>` hota hai. Probe me
+     * "bina token ka reference" ke liye dono parse karte hain.
+     */
+    public String freshness() {
+        long now = System.currentTimeMillis() / 1000L;
+        StringBuilder sb = new StringBuilder();
+        long exp = cookieExpires(cookie);
+        if (exp > 0) {
+            long left = exp - now;
+            sb.append("cookie ").append(left >= 0 ? "valid " + human(left) : "EXPIRED " + human(-left));
+            sb.append(" (").append(left >= 0 ? "baaki" : "pehle khatam").append(")");
+        }
+        long auth = authDate(initData);
+        if (auth > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("token bana ").append(human(now - auth)).append(" pehle");
+        }
+        if (sb.length() == 0) return "token: age pata nahi (cookie/initData me expiry nahi)";
+        return sb.toString();
+    }
+
+    private static String human(long sec) {
+        if (sec < 90) return sec + "s";
+        if (sec < 5400) return (sec / 60) + "m";
+        if (sec < 172800) return (sec / 3600) + "h";
+        return (sec / 86400) + "d";
+    }
+
+    /** CloudFront-{Policy,Signature,Expires} me Expires= epoch. */
+    static long cookieExpires(String cookie) {
+        if (cookie == null || cookie.isEmpty()) return 0;
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("CloudFront-Expires=(\\d{9,12})").matcher(cookie);
+        if (m.find()) {
+            try {
+                return Long.parseLong(m.group(1));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        // Policy base64 ke andar bhi "Expires" hota hai (ISO date)
+        java.util.regex.Matcher p =
+                java.util.regex.Pattern.compile("CloudFront-Policy=([^;]+)").matcher(cookie);
+        if (p.find()) {
+            try {
+                String json = new String(android.util.Base64.decode(
+                        android.net.Uri.decode(p.group(1)), android.util.Base64.DEFAULT), "UTF-8");
+                java.util.regex.Matcher d = java.util.regex.Pattern.compile(
+                        "\"EpochTime\"\\s*:\\s*(\\d{9,12})").matcher(json);
+                if (d.find()) return Long.parseLong(d.group(1));
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
+    static long authDate(String initData) {
+        if (initData == null || initData.isEmpty()) return 0;
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("auth_date=(\\d{9,12})").matcher(initData);
+        return m.find() ? Long.parseLong(m.group(1)) : 0;
+    }
+
     public String label() {
         String t = title == null || title.isEmpty() ? "Lecture" : title;
         return duration == null || duration.isEmpty() ? t : t + " · " + duration;
