@@ -50,6 +50,17 @@ public final class NetProbe {
     public static List<Row> runQuick(Token t, String cookie, Sink sink) {
         List<Row> out = new ArrayList<>();
 
+        // 0) sabse pehle token/cookie ki umar — 502 ka #1 kaaran
+        Row age = new Row();
+        age.what = "token";
+        age.variant = "age";
+        age.transport = "-";
+        age.status = 0;
+        age.bytes = 0;
+        age.preview = t.freshness();
+        out.add(age);
+        if (sink != null) sink.onRow(age);
+
         String videoKey = Origin.videoKey(t.videoUrl);
         String cdn = Origin.cdnUrl(t.videoUrl);
         String jar = Origin.cookieFor(cookie, t.videoUrl, cdn);

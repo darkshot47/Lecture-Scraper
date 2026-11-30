@@ -58,6 +58,7 @@ public final class DocFetch {
     private static final Object LOCK = new Object();
 
     private static volatile String target;      // jo URL intercept karna hai
+    private static volatile String referer;     // site page wala origin
     private static volatile Res pending;        // natija yahan
     private static volatile boolean done;
 
@@ -129,8 +130,13 @@ public final class DocFetch {
         return web != null;
     }
 
-    /** Blocking: background thread se bulao. */
+    /** Blocking: background thread se bulao. `fromPage` = site ka asli page URL. */
     public static Res get(String url, String cookie, int timeoutMs) {
+        return get(url, cookie, null, timeoutMs);
+    }
+
+    public static Res get(String url, String cookie, String fromPage, int timeoutMs) {
+        referer = fromPage;
         Res r = new Res();
         r.url = url;
         if (web == null) {
@@ -146,7 +152,19 @@ public final class DocFetch {
             try {
                 // cookie jar seed karo (asli CloudFront/Cloudflare cookies)
                 seedCookies(url, cookie);
-                web.loadUrl(url);
+                if (fromPage != null && !fromPage.isEmpty()) {
+                    // 1) site ka ASLI page kholo — site khud HLS maangegi, us se
+                    //    Cloudflare ko normal traffic dikhta hai (propagation).
+                    web.loadUrl(fromPage);
+                    UI.postDelayed(() -> {
+                        try {
+                            web.loadUrl(url);   // 2) wahi request, page ke baad
+                        } catch (Throwable ignored) {
+                        }
+                    }, 3500);
+                } else {
+                    web.loadUrl(url);
+                }
             } catch (Throwable t) {
                 synchronized (LOCK) {
                     Res e = new Res();
@@ -198,7 +216,17 @@ public final class DocFetch {
         r.url = url;
         try {
             String jar = CookieManager.getInstance().getCookie(url);
-            Http.Res h = Http.okhttpOnly(url, jar == null ? "" : jar, null);
+            java.util.Map<String, String> extra = new java.util.HashMap<>();
+            String rf = referer;
+            if (rf != null && !rf.isEmpty()) {
+                extra.put("Referer", rf);
+                try {
+                    java.net.URL u = new java.net.URL(rf);
+                    extra.put("Origin", u.getProtocol() + "://" + u.getHost());
+                } catch (Exception ignored) {
+                }
+            }
+            Http.Res h = Http.okhttpOnly(url, jar == null ? "" : jar, extra);
             r.status = h.status;
             r.body = h.body == null ? new byte[0] : h.body;
             r.text = h.text == null ? "" : h.text;

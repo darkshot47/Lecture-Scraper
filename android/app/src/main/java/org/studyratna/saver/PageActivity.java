@@ -150,6 +150,12 @@ public class PageActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String u) {
                 NetSniffer.absorbCookiesFrom(u);
+                // Site khud jab HLS maange (page ke apne player se), WAHI moment
+                // Cloudflare ke liye "asli traffic" hota hai. Us window me hum
+                // playlist + pehla segment khud fetch karke disk par rakh lete hain
+                // — yahi wo raasta hai jo page me 200 deta hai (probe: 502 sirf
+                // hamare request shape par tha).
+                autoCaptureFromPage(u);
                 // recorder JS (backup capture) + download-catcher
                 injectAsset("inject_webview.js");
                 injectAsset("recorder.js");
@@ -684,6 +690,82 @@ public class PageActivity extends Activity {
         if (!downloading) bar.setText("page: " + n + " req · key " + k
                 + (BrowserNet.ready() ? " · browser-net ready" : ""));
         ui.postDelayed(tickRunnable, 2000);
+    }
+
+    /**
+     * Page ke andar se playlist nikaalo (site ke apne fetch ke baad) aur usi
+     * WebView/cookie-jar se bytes laa kar cache me likho.
+     */
+    private void autoCaptureFromPage(String pageUrl) {
+        if (pageUrl == null || !pageUrl.contains("studyratna")) return;
+        final String videoUrl = getIntent() != null ? getIntent().getStringExtra(EXTRA_URL) : null;
+        if (videoUrl == null || videoUrl.isEmpty()) return;
+        ui.postDelayed(() -> new Thread(() -> {
+            try {
+                // 1) master — jo bhi raasta 200 de (docnav/page-jaisa pehle)
+                Downloader.Resp master = DocFetch.ready()
+                        ? toResp(DocFetch.get(videoUrl, "", pageUrl, 25000)) : null;
+                if (master == null || master.status != 200) {
+                    Http.Res h = Http.get(videoUrl, "", null);
+                    if (h.status == 200) master = toResp(h);
+                }
+                if (master == null || master.status != 200 || !master.text.contains("#EXTM3U")) {
+                    details("auto-capture: master fail ("
+                            + (master == null ? "?" : String.valueOf(master.status)) + ")");
+                    return;
+                }
+                // 2) har variant try, jo 200 de wahi media playlist
+                String med = null, mediaText = null;
+                String[] ls = master.text.replace("\r", "").split("\n");
+                for (int i = 0; i < ls.length; i++) {
+                    if (!ls[i].trim().startsWith("#EXT-X-STREAM-INF:") || i + 1 >= ls.length) continue;
+                    String rel = ls[i + 1].trim();
+                    if (rel.isEmpty() || rel.startsWith("#")) continue;
+                    String vurl = new java.net.URL(new java.net.URL(videoUrl), rel).toString();
+                    Downloader.Resp m = DocFetch.ready()
+                            ? toResp(DocFetch.get(vurl, "", pageUrl, 25000)) : null;
+                    if (m == null || m.status != 200) {
+                        Http.Res h = Http.okhttpOnly(vurl, "", null);
+                        if (h.status == 200) m = toResp(h);
+                    }
+                    if (m != null && m.status == 200 && m.text.contains("#EXTINF")) {
+                        med = vurl;
+                        mediaText = m.text;
+                        break;
+                    }
+                }
+                if (med == null) {
+                    details("auto-capture: sab variants fail — media ke 502 ka body chahiye");
+                    return;
+                }
+                // 3) playlist disk par (cache dir) — baad me download/relay isse chalega
+                java.io.File dir = new java.io.File(getFilesDir(), Downloader.CACHE);
+                if (!dir.exists()) dir.mkdirs();
+                java.io.File out = new java.io.File(dir, "captured-media.m3u8");
+                java.io.FileWriter w = new java.io.FileWriter(out);
+                w.write(mediaText);
+                w.close();
+                details("auto-capture ✓ " + med + "\n" + out.getAbsolutePath());
+            } catch (Exception e) {
+                details("auto-capture: " + e);
+            }
+        }, "auto-capture").start(), 6000);
+    }
+
+    private static Downloader.Resp toResp(DocFetch.Res d) {
+        Downloader.Resp r = new Downloader.Resp();
+        r.status = d.status;
+        r.body = d.body == null ? new byte[0] : d.body;
+        r.text = d.text == null ? "" : d.text;
+        return r;
+    }
+
+    private static Downloader.Resp toResp(Http.Res d) {
+        Downloader.Resp r = new Downloader.Resp();
+        r.status = d.status;
+        r.body = d.body == null ? new byte[0] : d.body;
+        r.text = d.text == null ? "" : d.text;
+        return r;
     }
 
     private void injectAsset(String name) {
